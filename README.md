@@ -99,6 +99,18 @@ inferring net.RESET_N
 
 If the target is missing or ambiguous, the analyzer throws.
 
+## Two-pin nets
+
+When a single PCB trace uses the source net ID as its `source_trace_id`, the
+analyzer verifies that its start and end PCB ports map to the net's two pins.
+The net and either pin then report the full routed XY length once.
+`straightLineDistanceMm` remains the distance between the pins.
+
+Pin queries keep the selected pin's source trace and length limit. A net query
+uses the route's starting pin for the source trace and the tighter of the two
+length limits. Explicit source trace routes take precedence. Without a verified
+route, the analyzer keeps its pin-to-hub estimates.
+
 ## Return Value
 
 `analyzeCircuitJsonTraceLength(...)` returns a `TraceLengthAnalysis`.
