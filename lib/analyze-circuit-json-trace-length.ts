@@ -36,10 +36,12 @@ type SourceTrace = {
   max_length?: number | null
 }
 
+type PcbPortId = string
+
 type PcbPort = {
   type: "pcb_port"
   subcircuit_id?: string
-  pcb_port_id: string
+  pcb_port_id: PcbPortId
   source_port_id: string
   x?: number
   y?: number
@@ -51,8 +53,8 @@ type PcbTraceRoutePoint = {
   x?: number
   y?: number
   layer?: string
-  start_pcb_port_id?: string
-  end_pcb_port_id?: string
+  start_pcb_port_id?: PcbPortId
+  end_pcb_port_id?: PcbPortId
 }
 
 type PcbTrace = {
@@ -269,7 +271,7 @@ class CircuitJsonIndex {
   readonly portsByComponentId = new Map<string, SourcePort[]>()
   readonly netsById = new Map<string, SourceNet>()
   readonly netsByName = new Map<string, SourceNet[]>()
-  readonly pcbPortsById = new Map<string, PcbPort[]>()
+  readonly pcbPortsById = new Map<PcbPortId, PcbPort[]>()
   readonly pcbPortsBySourcePortId = new Map<string, PcbPort[]>()
   readonly pcbTracesBySourceTraceId = new Map<string, PcbTrace[]>()
   readonly pcbTracesByConnectionName = new Map<string, PcbTrace[]>()
@@ -417,7 +419,7 @@ class CircuitJsonIndex {
     }
   }
 
-  private getNetEndpoint(pcbPortId: string, portIds: string[]) {
+  private getNetEndpoint(pcbPortId: PcbPortId, portIds: string[]) {
     const matches = this.pcbPortsById.get(pcbPortId)
     if (matches?.length !== 1) return
     const pcbPort = matches[0]
@@ -702,7 +704,7 @@ function collectPinTraces(
       if (netIds.length > 0) {
         return netIds.map(
           (sourceNetId) =>
-            getNetOwnedTraceModel(index, sourceNetId, focusSourcePortId) ??
+            getNetOwnedTraceModel({ index, sourceNetId, focusSourcePortId }) ??
             createNetTraceModel(index, {
               trace,
               sourceNetId,
@@ -726,7 +728,10 @@ function collectNetTraces(
   index: CircuitJsonIndex,
   target: Extract<ResolvedTarget, { kind: "net" }>,
 ) {
-  const routed = getNetOwnedTraceModel(index, target.net.source_net_id)
+  const routed = getNetOwnedTraceModel({
+    index,
+    sourceNetId: target.net.source_net_id,
+  })
   if (routed) return [new Trace(routed)]
 
   const traces = index.tracesByNetId.get(target.net.source_net_id) ?? []
@@ -814,11 +819,15 @@ function createDirectTraceModel(
   }
 }
 
-function getNetOwnedTraceModel(
-  index: CircuitJsonIndex,
-  sourceNetId: string,
-  focusSourcePortId?: string,
-): TraceModel | undefined {
+function getNetOwnedTraceModel({
+  index,
+  sourceNetId,
+  focusSourcePortId,
+}: {
+  index: CircuitJsonIndex
+  sourceNetId: string
+  focusSourcePortId?: string
+}): TraceModel | undefined {
   const route = index.getNetOwnedRoute(sourceNetId)
   if (!route) return
 

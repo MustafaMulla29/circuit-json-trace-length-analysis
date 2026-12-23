@@ -97,11 +97,11 @@ test("endpoint matches alone cannot establish ownership", () => {
 })
 
 test.each([
-  ["missing start", undefined, "pcb_port_2"],
-  ["missing end", "pcb_port_0", undefined],
-  ["same port at both ends", "pcb_port_0", "pcb_port_0"],
-  ["unknown port", "pcb_port_0", "unknown"],
-])("ignore a path with %s", (_, start, end) => {
+  ["missing start", { start: undefined, end: "pcb_port_2" }],
+  ["missing end", { start: "pcb_port_0", end: undefined }],
+  ["same port at both ends", { start: "pcb_port_0", end: "pcb_port_0" }],
+  ["unknown port", { start: "pcb_port_0", end: "unknown" }],
+])("ignore a path with %s", (_, { start, end }) => {
   const [first, bend, last] = pcbTrace.route!
   const route = [
     { ...first, start_pcb_port_id: start },
