@@ -271,7 +271,7 @@ class CircuitJsonIndex {
   readonly portsByComponentId = new Map<string, SourcePort[]>()
   readonly netsById = new Map<string, SourceNet>()
   readonly netsByName = new Map<string, SourceNet[]>()
-  readonly pcbPortsById = new Map<PcbPortId, PcbPort[]>()
+  private readonly pcbPortsById = new Map<PcbPortId, PcbPort | null>()
   readonly pcbPortsBySourcePortId = new Map<string, PcbPort[]>()
   readonly pcbTracesBySourceTraceId = new Map<string, PcbTrace[]>()
   readonly pcbTracesByConnectionName = new Map<string, PcbTrace[]>()
@@ -381,21 +381,21 @@ class CircuitJsonIndex {
     if (!net || !pcbTrace || !Array.isArray(pcbTrace.route)) return
 
     const traces = this.tracesByNetId.get(sourceNetId) ?? []
-    const portIds = traces.flatMap(
+    const sourcePortIds = traces.flatMap(
       (trace) => trace.connected_source_port_ids ?? [],
     )
-    if (portIds.length !== 2 || portIds[0] === portIds[1]) return
+    if (sourcePortIds.length !== 2) return
     for (const trace of traces) {
       if (trace.connected_source_net_ids?.length !== 1) return
       if (this.getPcbTracesForSourceTrace(trace.source_trace_id).length) return
     }
 
-    const start = pcbTrace.route[0]?.start_pcb_port_id
-    const end = pcbTrace.route.at(-1)?.end_pcb_port_id
-    if (!start || !end || start === end) return
-    const from = this.getNetEndpoint(start, portIds)
-    const to = this.getNetEndpoint(end, portIds)
-    if (!from || !to) return
+    const { route } = pcbTrace
+    const from = this.getNetEndpoint(route[0]?.start_pcb_port_id, traces)
+    const to = this.getNetEndpoint(route.at(-1)?.end_pcb_port_id, traces)
+    if (!from || !to || from.port.source_port_id === to.port.source_port_id) {
+      return
+    }
 
     const subcircuits = new Set(
       [net, ...traces, pcbTrace, from.port, from.pcbPort, to.port, to.pcbPort]
@@ -406,29 +406,27 @@ class CircuitJsonIndex {
 
     // Never bridge over a point the path converter cannot represent.
     const normalized = normalizePcbTraceRoute(pcbTrace)
-    if (normalized.length !== pcbTrace.route.length) return
+    if (normalized.length !== route.length) return
     const points = convertPcbTraceRouteToPath(normalized)
     if (points.length < 2) return
 
-    return {
-      net,
-      traces,
-      from: from.port.source_port_id,
-      to: to.port.source_port_id,
-      points,
-    }
+    return { net, from, to, points }
   }
 
-  private getNetEndpoint(pcbPortId: PcbPortId, portIds: string[]) {
-    const matches = this.pcbPortsById.get(pcbPortId)
-    if (matches?.length !== 1) return
-    const pcbPort = matches[0]
-    if (!pcbPort || !portIds.includes(pcbPort.source_port_id)) return
-    if (this.pcbPortsBySourcePortId.get(pcbPort.source_port_id)?.length !== 1) {
-      return
-    }
-    const port = this.portsById.get(pcbPort.source_port_id)
-    if (port) return { port, pcbPort }
+  private getNetEndpoint(
+    pcb_port_id: PcbPortId | undefined,
+    traces: SourceTrace[],
+  ) {
+    if (!pcb_port_id) return
+    const pcbPort = this.pcbPortsById.get(pcb_port_id)
+    if (!pcbPort) return
+    const { source_port_id } = pcbPort
+    if (this.pcbPortsBySourcePortId.get(source_port_id)?.length !== 1) return
+    const port = this.portsById.get(source_port_id)
+    const trace = traces.find((trace) =>
+      trace.connected_source_port_ids?.includes(source_port_id),
+    )
+    if (port && trace) return { port, pcbPort, trace }
   }
 
   getConnectedPinsForNet(sourceNetId: string) {
@@ -483,7 +481,12 @@ class CircuitJsonIndex {
   }
 
   private addPcbPort(pcbPort: PcbPort) {
-    this.addLookup(this.pcbPortsById, pcbPort.pcb_port_id, pcbPort)
+    // A reused ID cannot identify a unique endpoint, regardless of input order.
+    const { pcb_port_id } = pcbPort
+    this.pcbPortsById.set(
+      pcb_port_id,
+      this.pcbPortsById.has(pcb_port_id) ? null : pcbPort,
+    )
     this.addLookup(this.pcbPortsBySourcePortId, pcbPort.source_port_id, pcbPort)
   }
 
@@ -833,18 +836,18 @@ function getNetOwnedTraceModel({
 
   // Pin queries retain their own source trace. For a net query use the
   // route's starting pin and the tightest length limit along the path.
-  const { net, traces, from, to, points } = route
-  const [first, second] = focusSourcePortId === to ? [to, from] : [from, to]
-  const trace = traces.find((t) => t.connected_source_port_ids?.includes(first))
-  if (!trace) return
-  const limits = (focusSourcePortId ? [trace] : traces).flatMap((t) =>
-    typeof t.max_length === "number" ? [t.max_length] : [],
+  const { net, from, to, points } = route
+  const reverse = focusSourcePortId === to.port.source_port_id
+  const [start, end] = reverse ? [to, from] : [from, to]
+  const { trace } = start
+  const limits = (focusSourcePortId ? [trace] : [from.trace, to.trace]).flatMap(
+    ({ max_length }) => (typeof max_length === "number" ? [max_length] : []),
   )
-  const startPin = index.toConnectedPin(first)
-  const endPin = index.toConnectedPin(second)
+  const startPin = index.toConnectedPin(start.port.source_port_id)
+  const endPin = index.toConnectedPin(end.port.source_port_id)
   const pins = [startPin, endPin]
   return {
-    id: `${trace.source_trace_id}:${first}`,
+    id: `${trace.source_trace_id}:${start.port.source_port_id}`,
     label: `${startPin.ref} -> ${endPin.ref}`,
     connectionType: "via net",
     connectionTarget: `net.${net.name ?? sourceNetId}`,
@@ -852,11 +855,11 @@ function getNetOwnedTraceModel({
     connectedPins: pins,
     pinPositions: pins,
     requirements: { maxLengthMm: limits.length ? Math.min(...limits) : null },
-    points,
+    points: reverse ? points.toReversed() : points,
     lengthMm: measurePathLength(points),
     straightLineDistanceMm: distanceBetween(
-      requirePortPosition(index, first),
-      requirePortPosition(index, second),
+      requirePortPosition(index, start.port.source_port_id),
+      requirePortPosition(index, end.port.source_port_id),
     ),
     sourceTraceId: trace.source_trace_id,
     displayName: trace.display_name ?? null,

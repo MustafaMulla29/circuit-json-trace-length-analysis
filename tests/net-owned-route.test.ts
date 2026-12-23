@@ -63,6 +63,9 @@ test("either pin sees the full route and keeps its own source trace", () => {
     expect(result.traceCount).toBe(1)
     const trace = result.listTraces()[0]!
     expect(trace.connectedPins[0]?.ref).toBe(pin)
+    const [startPin, endPin] = trace.connectedPins
+    expect(trace.points[0]).toMatchObject({ x: startPin?.x, y: startPin?.y })
+    expect(trace.points.at(-1)).toMatchObject({ x: endPin?.x, y: endPin?.y })
     expect(trace.sourceTraceId).toBe(id)
     expect(trace.displayName).toBe(name)
     expect(trace.requirements.maxLengthMm).toBe(limit)
@@ -174,6 +177,7 @@ test("a net route cannot replace an explicit source trace route with the same en
     source_trace_id: "source_trace_1",
     route: pcbTrace.route!.filter((_, i) => i !== 1),
   }
+  expect(analyze([...circuitJson, direct], "R2.pin1").totalLengthMm).toBe(5)
   for (const target of ["net.SENSE", "R1.pin1", "R2.pin1"]) {
     expect(analyze([...circuitJson, direct], target).toString()).toBe(
       analyze([...unrouted, direct], target).toString(),
